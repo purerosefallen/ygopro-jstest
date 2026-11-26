@@ -1,7 +1,7 @@
 {
   "name": "ygopro-jstest",
   "description": "YGOPro test utilities in JS/TS",
-  "version": "1.1.7",
+  "version": "1.2.0",
   "main": "dist/index.cjs",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
@@ -69,11 +69,11 @@
   },
   "dependencies": {
     "cosmokit": "^1.8.1",
-    "koishipro-core.js": "^1.5.1",
+    "koishipro-core.js": "^2.0.0",
     "luaparse": "^0.3.1",
     "nfkit": "^1.0.14",
     "sql.js": "^1.13.0",
-    "ygopro-msg-encode": "^1.2.2",
-    "ygopro-yrp-encode": "^1.0.2"
+    "ygopro-msg-encode": "^1.4.1",
+    "ygopro-yrp-encode": "^1.0.10"
   }
 }
