@@ -1,4 +1,5 @@
-import { YGOProTest } from '../ygopro-test';
+import { CardHandle } from '../card-handle';
+import type { YGOProTest } from '../ygopro-test';
 
 const LUA_SERIALIZER = `
 local function __ygopro_test_escape_string__(value)
@@ -86,16 +87,120 @@ local function __ygopro_test_encode_value__(value, visited)
 end
 `;
 
-export const createEvaluateScript = (script: string, token: string) => `
+const utf8Encoder = new TextEncoder();
+
+const encodeLuaString = (value: string): string => {
+  let encoded = '"';
+  for (const byte of utf8Encoder.encode(value)) {
+    if (byte >= 32 && byte <= 126 && byte !== 34 && byte !== 92) {
+      encoded += String.fromCharCode(byte);
+    } else {
+      encoded += '\\' + byte.toString().padStart(3, '0');
+    }
+  }
+  return encoded + '"';
+};
+
+const encodeCardHandle = (tester: YGOProTest, handle: CardHandle): string => {
+  const { controller, location, sequence } = handle.getLocationInfo();
+  if (
+    handle.tester !== tester ||
+    (controller !== 0 && controller !== 1) ||
+    !Number.isInteger(location) ||
+    location < 0 ||
+    location > 0xffffffff ||
+    !Number.isInteger(sequence) ||
+    sequence < 0 ||
+    sequence > 0xff
+  ) {
+    return 'nil';
+  }
+  return `card(${controller}, ${location}, ${sequence})`;
+};
+
+export const encodeEvaluateParams = (
+  tester: YGOProTest,
+  params: readonly unknown[],
+): string => {
+  const ancestors = new Set<object>();
+  const encode = (value: unknown): string => {
+    if (value === null || value === undefined) return 'nil';
+    if (typeof value === 'string') return encodeLuaString(value);
+    if (typeof value === 'boolean') return String(value);
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) {
+        throw new TypeError('Evaluate parameter numbers must be finite');
+      }
+      return Object.is(value, -0) ? '-0.0' : String(value);
+    }
+    if (value instanceof CardHandle) return encodeCardHandle(tester, value);
+    if (typeof value !== 'object') {
+      throw new TypeError(
+        'Unsupported evaluate parameter type: ' + typeof value,
+      );
+    }
+    if (ancestors.has(value)) {
+      throw new TypeError('Circular evaluate parameter');
+    }
+
+    ancestors.add(value);
+    try {
+      if (Array.isArray(value)) {
+        const fields: string[] = [];
+        for (let index = 0; index < value.length; index++) {
+          if (Object.prototype.hasOwnProperty.call(value, index)) {
+            fields.push(`[${index + 1}] = ${encode(value[index])}`);
+          }
+        }
+        return `{ ${fields.join(', ')} }`;
+      }
+      const prototype = Object.getPrototypeOf(value);
+      if (prototype !== Object.prototype && prototype !== null) {
+        throw new TypeError('Evaluate parameter objects must be plain objects');
+      }
+      const fields = Object.entries(value).map(
+        ([key, item]) => `[${encodeLuaString(key)}] = ${encode(item)}`,
+      );
+      return `{ ${fields.join(', ')} }`;
+    } finally {
+      ancestors.delete(value);
+    }
+  };
+
+  const fields = params.map(
+    (value, index) => `[${index + 1}] = ${encode(value)}`,
+  );
+  fields.push(`n = ${params.length}`);
+  return `return { ${fields.join(', ')} }`;
+};
+
+const readEvaluateParams = (key: string | undefined) => {
+  if (key === undefined) return 'local __ygopro_test_params__ = { n = 0 }';
+  return `
+local __ygopro_test_params__
+do
+  local input_key = ${encodeLuaString(key)}
+  local input = Duel.GetRegistryValue(input_key)
+  Duel.SetRegistryValue(input_key, nil)
+  __ygopro_test_params__ = assert(load(input, '=evaluate parameters', 't', { card = Duel.GetFieldCard }))()
+end
+`;
+};
+
+export const createEvaluateScript = (
+  script: string,
+  resultKey: string,
+  inputKey?: string,
+) => `
 ${LUA_SERIALIZER}
-local function __ygopro_test_run__()
+${readEvaluateParams(inputKey)}
+local function __ygopro_test_run__(PARAMS)
 ${script}
 end
 
-local __ygopro_test_result__ = __ygopro_test_run__()
+local __ygopro_test_result__ = __ygopro_test_run__(__ygopro_test_params__)
 local __ygopro_test_encoded__ = __ygopro_test_encode_value__(__ygopro_test_result__, {})
-local __ygopro_test_token__ = "${token}"
-Duel.SetRegistryValue(__ygopro_test_token__, __ygopro_test_encoded__)
+Duel.SetRegistryValue(${encodeLuaString(resultKey)}, __ygopro_test_encoded__)
 `;
 
 type EncodedValuePlain = null | string | number | boolean;

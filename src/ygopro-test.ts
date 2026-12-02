@@ -24,6 +24,7 @@ import { CardHandle } from './card-handle';
 import {
   createEvaluateScript,
   decodeEvaluateResult,
+  encodeEvaluateParams,
 } from './utility/evaluate-script';
 import { formatSnapshot } from './utility/format-snapshot';
 import { makeArray, MayBeArray } from 'nfkit';
@@ -404,25 +405,39 @@ export class YGOProTest {
     };
   }
 
-  evaluate<T = any>(script: string): T {
-    // generate a unique token
-    const token = `__eval_token_${Date.now()}_${Math.random()}__`;
-    const injectScript = createEvaluateScript(script, token);
-    this.duel.ocgcoreWrapper.setScriptReader((path: string) => {
-      if (path.includes(token + '.lua')) {
-        return injectScript;
+  evaluate<T = any>(script: string, ...params: unknown[]): T {
+    const resultKey = `__eval_token_${Date.now()}_${Math.random()}__`;
+    const input = params.length
+      ? encodeEvaluateParams(this, params)
+      : undefined;
+    const inputKey = input === undefined ? undefined : `${resultKey}:params`;
+    const scriptPath = `./script/${resultKey}.lua`;
+    const injectScript = createEvaluateScript(script, resultKey, inputKey);
+    const reader = (path: string) =>
+      path === scriptPath ? injectScript : undefined;
+    const { duel } = this;
+    const wrapper = duel.ocgcoreWrapper;
+    let result: string | undefined;
+
+    try {
+      if (inputKey !== undefined) {
+        duel.setRegistryValue(inputKey, input);
       }
-      return undefined;
-    });
-    this.duel.preloadScript(`./script/${token}.lua`);
-    this.checkScriptErrors();
-    this.duel.ocgcoreWrapper.scriptReaders.pop();
-    const res = this.duel.getRegistryValue(token);
-    this.duel.setRegistryValue(token, '');
-    if (!res) {
+      wrapper.setScriptReader(reader);
+      duel.preloadScript(scriptPath);
+      this.checkScriptErrors();
+      result = duel.getRegistryValue(resultKey).text;
+    } finally {
+      const readerIndex = wrapper.scriptReaders.indexOf(reader);
+      if (readerIndex !== -1) wrapper.scriptReaders.splice(readerIndex, 1);
+      if (inputKey !== undefined) duel.setRegistryValue(inputKey, undefined);
+      duel.setRegistryValue(resultKey, undefined);
+    }
+
+    if (result === undefined) {
       throw new Error('Evaluation failed.');
     }
-    return decodeEvaluateResult(this, res.text);
+    return decodeEvaluateResult(this, result);
   }
 
   private readCoverageSource(name: string): Uint8Array | null {

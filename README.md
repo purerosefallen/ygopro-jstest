@@ -192,8 +192,24 @@ describe('state', () => {
 });
 ```
 
-### `evaluate(script: string)`
+### `evaluate<T = any>(script: string, ...params: unknown[]): T`
 Injects a Lua snippet into the current duel and serializes the return value back to JS.
+
+Read arguments from the local Lua table `PARAMS` with one-based indices.
+`PARAMS.n` is the number of arguments, including any that become `nil`.
+With no arguments, `PARAMS.n` is zero.
+
+```ts
+const matches = ctx.evaluate<boolean>(
+  'return PARAMS[1]:GetCode() == PARAMS[2].code',
+  card,
+  { code: card.code },
+);
+```
+
+- Strings, finite numbers, booleans, arrays and plain objects pass by value. Object keys remain strings. Arrays retain their indices, with `null`, `undefined` and empty slots becoming `nil`.
+- A `CardHandle` anywhere in the arguments resolves to the current Lua `Card` at that location via `Duel.GetFieldCard`. Empty or invalid locations and handles from another duel become `nil`.
+- Cyclic and unsupported arguments throw `TypeError`.
 
 Return value handling:
 1. `Card` is serialized as `CardHandle`.
@@ -285,7 +301,7 @@ Other fields:
    });
    ```
 
-3. `evaluate(script: string): any`
+3. `evaluate<T = any>(script: string, ...params: unknown[]): T`
 
    **Usage**
    ```ts
