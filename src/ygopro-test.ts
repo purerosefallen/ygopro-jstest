@@ -24,7 +24,6 @@ import { CardHandle } from './card-handle';
 import {
   createEvaluateScript,
   decodeEvaluateResult,
-  encodeEvaluateParams,
 } from './utility/evaluate-script';
 import { formatSnapshot } from './utility/format-snapshot';
 import { makeArray, MayBeArray } from 'nfkit';
@@ -121,6 +120,12 @@ export class YGOProTest {
     throw new Error(msg);
   }
 
+  private sendResponse(response: Uint8Array) {
+    this.duel.setResponse(response);
+    this.currentResponses.push(response);
+    this.allResponses.push(response);
+  }
+
   advance(..._cb: (Advancor | Uint8Array)[]) {
     if (this.ended) {
       throw new Error('Duel has already ended.');
@@ -128,24 +133,23 @@ export class YGOProTest {
     const cb = CombinedAdvancor(
       ..._cb.map((c) => (c instanceof Uint8Array ? StaticAdvancor(c) : c)),
     );
-    // this.currentResponses = [];
-    // this.currentMessages = [];
     if (this.lastSelectMessage) {
       const resp = cb(this.lastSelectMessage);
       if (!resp) {
         // that means the caller does not want to respond
         return this;
       }
+      this.sendResponse(resp);
       this.lastSelectMessage = null;
-      this.duel.setResponse(resp);
     }
     while (true) {
       const result = this.duel.process();
       this.checkScriptErrors();
       if (result.raw.length && result.messages?.length) {
         this.currentMessages.push(...result.messages);
+        this.allMessages.push(...result.messages);
       }
-      const lastMessage = this.currentMessages[this.currentMessages.length - 1];
+      const lastMessage = result.messages?.[result.messages.length - 1];
       if (result.status === 2) {
         this.ended = true;
         break;
@@ -154,17 +158,11 @@ export class YGOProTest {
       } else if (lastMessage instanceof YGOProMsgResponseBase) {
         const response = cb(lastMessage);
         if (!response) {
+          this.lastSelectMessage = lastMessage;
           break;
         }
-        this.currentResponses.push(response);
-        this.duel.setResponse(response);
+        this.sendResponse(response);
       }
-    }
-    this.allMessages.push(...this.currentMessages);
-    this.allResponses.push(...this.currentResponses);
-    const lastMessage = this.currentMessages[this.currentMessages.length - 1];
-    if (lastMessage instanceof YGOProMsgResponseBase) {
-      this.lastSelectMessage = lastMessage;
     }
     return this;
   }
@@ -407,12 +405,8 @@ export class YGOProTest {
 
   evaluate<T = any>(script: string, ...params: unknown[]): T {
     const resultKey = `__eval_token_${Date.now()}_${Math.random()}__`;
-    const input = params.length
-      ? encodeEvaluateParams(this, params)
-      : undefined;
-    const inputKey = input === undefined ? undefined : `${resultKey}:params`;
     const scriptPath = `./script/${resultKey}.lua`;
-    const injectScript = createEvaluateScript(script, resultKey, inputKey);
+    const injectScript = createEvaluateScript(this, script, resultKey, params);
     const reader = (path: string) =>
       path === scriptPath ? injectScript : undefined;
     const { duel } = this;
@@ -420,9 +414,6 @@ export class YGOProTest {
     let result: string | undefined;
 
     try {
-      if (inputKey !== undefined) {
-        duel.setRegistryValue(inputKey, input);
-      }
       wrapper.setScriptReader(reader);
       duel.preloadScript(scriptPath);
       this.checkScriptErrors();
@@ -430,7 +421,6 @@ export class YGOProTest {
     } finally {
       const readerIndex = wrapper.scriptReaders.indexOf(reader);
       if (readerIndex !== -1) wrapper.scriptReaders.splice(readerIndex, 1);
-      if (inputKey !== undefined) duel.setRegistryValue(inputKey, undefined);
       duel.setRegistryValue(resultKey, undefined);
     }
 

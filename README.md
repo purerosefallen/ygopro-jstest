@@ -167,6 +167,10 @@ describe('advance', () => {
 ### `state(...)`
 A convenience wrapper around the last selectable message. It gives you `lastSelectMessage`, lets you generate a response or advancor, then internally calls `advance(...)` to continue.
 
+`currentMessages` and `currentResponses` accumulate across all `advance()` calls between two `state()` callbacks.
+After the callback returns, `state()` clears both arrays before sending any response it returned.
+That response belongs to the next interval. `allMessages` and `allResponses` keep the full duel history.
+
 **Important:** when you use the typed overload `state(SomeMessageClass, cb)`, it will **throw** if the current message is not an instance of that class.
 
 **Example (Jest)**

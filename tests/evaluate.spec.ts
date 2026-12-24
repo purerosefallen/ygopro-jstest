@@ -92,8 +92,9 @@ return a
     }
   });
 
-  it('passes arguments to Lua with one-based indices and preserves nil slots', async () => {
+  it('passes arguments without Lua load and preserves one-based indices and nil slots', async () => {
     await useYGOProTest(replayOptions, (test) => {
+      test.evaluate('load = nil');
       const text = `汉字🎮\x00\n\r\t"\\9'); error('must remain data') --`;
       const key = 'key"\\\n';
       const items: unknown[] = [false];
@@ -181,7 +182,7 @@ return a
     });
   });
 
-  it('deletes inputs before user Lua and cleans up results and readers on every call', async () => {
+  it('keeps inputs out of the registry and cleans up results and readers on every call', async () => {
     await useYGOProTest(replayOptions, (test) => {
       const { duel } = test;
       const { ocgcoreWrapper } = duel;
@@ -189,7 +190,6 @@ return a
       duel.setRegistryValue('persistent_value', 'keep');
       const keys = duel.getRegistryKeys().keys.sort();
       const readers = [...ocgcoreWrapper.scriptReaders];
-      const preload = duel.preloadScript.bind(duel);
       const checkClean = () => {
         expect(duel.getRegistryKeys().keys.sort()).toEqual(keys);
         expect(duel.getRegistryValue('persistent_empty').text).toBe('');
@@ -198,30 +198,12 @@ return a
       };
 
       for (const value of [1, 2, 3]) {
-        const probe = jest
-          .spyOn(duel, 'preloadScript')
-          .mockImplementationOnce((scriptPath) => {
-            const inputKeys = duel
-              .getRegistryKeys()
-              .keys.filter((key) => !keys.includes(key));
-            expect(inputKeys).toHaveLength(1);
-            duel.setRegistryValue('probe_input_key', inputKeys[0]);
-            try {
-              preload(scriptPath);
-            } finally {
-              duel.setRegistryValue('probe_input_key', undefined);
-            }
-          });
-        try {
-          expect(
-            test.evaluate(
-              'return Duel.GetRegistryValue(Duel.GetRegistryValue("probe_input_key")) == nil and PARAMS[1]',
-              value,
-            ),
-          ).toBe(value);
-        } finally {
-          probe.mockRestore();
-        }
+        const result = test.evaluate(
+          'return { keys = { Duel.GetRegistryKeys() }, value = PARAMS[1] }',
+          value,
+        );
+        expect(result.keys.sort()).toEqual(keys);
+        expect(result.value).toBe(value);
         checkClean();
       }
 
