@@ -115,10 +115,10 @@ const encodeCardHandle = (tester: YGOProTest, handle: CardHandle): string => {
   ) {
     return 'nil';
   }
-  return `card(${controller}, ${location}, ${sequence})`;
+  return `Duel.GetFieldCard(${controller}, ${location}, ${sequence})`;
 };
 
-export const encodeEvaluateParams = (
+const encodeEvaluateParams = (
   tester: YGOProTest,
   params: readonly unknown[],
 ): string => {
@@ -171,34 +171,22 @@ export const encodeEvaluateParams = (
     (value, index) => `[${index + 1}] = ${encode(value)}`,
   );
   fields.push(`n = ${params.length}`);
-  return `return { ${fields.join(', ')} }`;
+  return `{ ${fields.join(', ')} }`;
 };
 
-const readEvaluateParams = (key: string | undefined) => {
-  if (key === undefined) return 'local __ygopro_test_params__ = { n = 0 }';
-  return `
-local __ygopro_test_params__
-do
-  local input_key = ${encodeLuaString(key)}
-  local input = Duel.GetRegistryValue(input_key)
-  Duel.SetRegistryValue(input_key, nil)
-  __ygopro_test_params__ = assert(load(input, '=evaluate parameters', 't', { card = Duel.GetFieldCard }))()
-end
-`;
-};
-
+// Compile the escaped table literal with the snippet, even when Lua load is disabled.
 export const createEvaluateScript = (
+  tester: YGOProTest,
   script: string,
   resultKey: string,
-  inputKey?: string,
+  params: readonly unknown[],
 ) => `
 ${LUA_SERIALIZER}
-${readEvaluateParams(inputKey)}
 local function __ygopro_test_run__(PARAMS)
 ${script}
 end
 
-local __ygopro_test_result__ = __ygopro_test_run__(__ygopro_test_params__)
+local __ygopro_test_result__ = __ygopro_test_run__(${encodeEvaluateParams(tester, params)})
 local __ygopro_test_encoded__ = __ygopro_test_encode_value__(__ygopro_test_result__, {})
 Duel.SetRegistryValue(${encodeLuaString(resultKey)}, __ygopro_test_encoded__)
 `;
